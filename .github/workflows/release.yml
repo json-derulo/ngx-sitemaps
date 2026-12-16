@@ -1,0 +1,81 @@
+name: Release
+
+on:
+    workflow_dispatch:
+        inputs:
+            version:
+                description: "Version increment (patch, minor, major) or exact stable version (e.g. 0.6.0)"
+                required: true
+                default: patch
+                type: string
+
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+permissions:
+    contents: write
+    id-token: write
+
+jobs:
+    release:
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: Resolve version from the latest stable tag
+              env:
+                  REQUESTED: ${{ inputs.version }}
+              run: |
+                  version=$(bash .github/scripts/next-version.sh "$REQUESTED")
+                  echo "Releasing v$version from $GITHUB_SHA"
+                  echo "VERSION=$version" >> "$GITHUB_ENV"
+
+            - name: Install pnpm and Node.js
+              uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
+              with:
+                  runtime: node@26
+                  cache: true
+
+            - name: Verify the package
+              run: |
+                  pnpm check-code-style
+                  pnpm test
+                  pnpm build
+
+            - name: Version and pack the build output
+              working-directory: dist
+              run: |
+                  npm pkg set "version=$VERSION" --workspaces=false
+                  jq -e --arg version "$VERSION" '.name == "ngx-sitemaps" and .version == $version' package.json
+                  node src/cli.js --version | grep -Fx "$VERSION"
+                  npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+                  git diff --exit-code HEAD
+
+            - name: Publish to npm with provenance
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+                  tarball=$(jq -er '.[0].filename' "$RUNNER_TEMP/pack.json")
+                  versions=$(npm view ngx-sitemaps versions --json)
+                  # Resume a release only if npm already has the exact same tarball.
+                  if jq -e --arg version "$VERSION" 'index($version) != null' <<< "$versions"; then
+                      published=$(npm view "ngx-sitemaps@$VERSION" dist.integrity)
+                      test "$published" = "$(jq -er '.[0].integrity' "$RUNNER_TEMP/pack.json")"
+                      echo "Identical package already published."
+                  else
+                      npm publish "$RUNNER_TEMP/$tarball" --access public --provenance
+                  fi
+
+            - name: Create tag and GitHub release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release create "v$VERSION" --target "$GITHUB_SHA" \
+                    --title "Release v$VERSION" --generate-notes
