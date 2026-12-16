@@ -29,7 +29,7 @@
 		"test": "vitest run --coverage",
 		"prebuild": "node ./clean-dist.js",
 		"build": "tsc",
-		"postbuild": "cpy README.md sitemap.config.schema.json dist",
+		"postbuild": "cpy LICENSE README.md sitemap.config.schema.json dist",
 		"check-code-style": "oxfmt --check"
 	},
 	"dependencies": {
