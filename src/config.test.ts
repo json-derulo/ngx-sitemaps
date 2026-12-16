@@ -90,16 +90,41 @@ describe("generateConfig", () => {
 		}
 	}
 
-	it("fresh generation: creates config with all routes and null values", async () => {
-		await setupFiles("my-app", ["/", "/about", "/contact"]);
+	it("uses the explicitly selected project instead of the default project", async () => {
+		await setupFiles("my-app", ["/", "/about"]);
+		await writeFile(path.join(tmpDir, "angular.json"), JSON.stringify({ projects: { first: {}, "my-app": {} } }));
+
+		await generateConfig("my-app");
+
+		const text = await readFile(path.join(tmpDir, "sitemap.config.jsonc"), "utf-8");
+		expect(JSON.parse(text).routes).toEqual({
+			"/": { lastmod: null, priority: null, changefreq: null },
+			"/about": { lastmod: null, priority: null, changefreq: null },
+		});
+	});
+
+	it("exits with a diagnostic when angular.json has no projects", async () => {
+		await writeFile(path.join(tmpDir, "angular.json"), JSON.stringify({ projects: {} }));
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+			throw new Error("process exited");
+		});
+
+		await expect(generateConfig()).rejects.toThrow("process exited");
+		expect(error).toHaveBeenCalledWith("No project found in angular.json");
+		expect(exit).toHaveBeenCalledWith(1);
+	});
+
+	it("adds a routes section to an existing config with only exclusions", async () => {
+		await setupFiles("my-app", ["/", "/admin"], JSON.stringify({ excludedPaths: ["/admin"] }));
+
 		await generateConfig();
 
 		const text = await readFile(path.join(tmpDir, "sitemap.config.jsonc"), "utf-8");
-		const config = JSON.parse(text) as SitemapConfig;
-
-		expect(config.routes["/"]).toEqual({ lastmod: null, priority: null, changefreq: null });
-		expect(config.routes["/about"]).toEqual({ lastmod: null, priority: null, changefreq: null });
-		expect(config.routes["/contact"]).toEqual({ lastmod: null, priority: null, changefreq: null });
+		expect(JSON.parse(text)).toEqual({
+			excludedPaths: ["/admin"],
+			routes: { "/": { lastmod: null, priority: null, changefreq: null } },
+		});
 	});
 
 	it("re-generation: preserves existing entries, adds new routes, removes deleted routes", async () => {

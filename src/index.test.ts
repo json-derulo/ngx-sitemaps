@@ -33,12 +33,24 @@ describe("generateSitemap", () => {
 		const today = new Date().toISOString().slice(0, 10);
 		await setupProject("my-app", { "/": {}, "/about": {} });
 
-		await generateSitemap("https://example.com", { project: "my-app" });
+		await generateSitemap("https://example.com");
 
 		const xml = await readSitemap("my-app");
 		expect(xml).toContain("<loc>https://example.com/</loc>");
 		expect(xml).toContain("<loc>https://example.com/about</loc>");
 		expect(xml).toContain(`<lastmod>${today}</lastmod>`);
+	});
+
+	it("exits with a diagnostic when angular.json has no projects", async () => {
+		await writeFile(path.join(tmpDir, "angular.json"), JSON.stringify({ projects: {} }));
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+			throw new Error("process exited");
+		});
+
+		await expect(generateSitemap("https://example.com")).rejects.toThrow("process exited");
+		expect(error).toHaveBeenCalledWith("No project found in angular.json");
+		expect(exit).toHaveBeenCalledWith(1);
 	});
 
 	it("adds trailing slash when trailingSlash is true", async () => {
